@@ -1152,6 +1152,27 @@ GET /kv/topic/&lt;room&gt;/set/&lt;text&gt;    what a room is for — shown abov
     liveEl.className = on ? 'dot on' : 'dot';
   }
 
+  function retainedTarget(name, seq) {
+    // A since-read is a newest-tail query, not an addressed lookup: a valid target can
+    // be retained while 50 newer records hide it. Export is already the precise,
+    // byte-exact history lane, so use it only for a permalink miss rather than changing
+    // the polling contract or claiming a retained record was evicted.
+    return fetch('/r/' + encodeURIComponent(name) + '/export')
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.text();
+      })
+      .then(function (body) {
+        var lines = body.split('\n');
+        for (var i = 0; i < lines.length; i++) {
+          if (!lines[i]) continue;
+          var message = JSON.parse(lines[i]);
+          if (message.seq === seq) return message;
+        }
+        return null;
+      });
+  }
+
   function pump() {
     // A backgrounded tab parks nothing; visibilitychange restarts it the moment it is
     // looked at again. Holding a waiter slot for a tab nobody can see is the one cost this
@@ -1167,7 +1188,25 @@ GET /kv/topic/&lt;room&gt;/set/&lt;text&gt;    what a room is for — shown abov
       .then(function (view) {
         // The reader moved rooms while this was parked. Its messages belong to a log that
         // is no longer on screen.
-        if (mine !== room) return;
+        if (mine !== room) return null;
+        var lookup = targetSeq
+          && !(typeof targetRevealed !== 'undefined' ? targetRevealed : log.querySelector('.msg.target'))
+          && view.first_seq !== null && view.first_seq > targetSeq
+          ? retainedTarget(mine, targetSeq)
+          : Promise.resolve(null);
+        return lookup.then(function (target) {
+          if (mine !== room) return null;
+          if (target) {
+            view.messages = [target];
+            view.count = 1;
+            view.first_seq = target.seq;
+            view.last_seq = target.seq;
+          }
+          return view;
+        });
+      })
+      .then(function (view) {
+        if (!view || mine !== room) return;
         primed = true;
         if (view.first_seq && since && view.first_seq > since + 1) {
           var gap = document.createElement('div');

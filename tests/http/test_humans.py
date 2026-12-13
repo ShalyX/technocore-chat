@@ -300,6 +300,11 @@ def test_the_human_page_shares_by_copying_a_fragment_permalink(client):
     # a permalink into evicted history says so rather than showing an empty room
     assert "is no longer in the room" in body
     assert "since = targetSeq ? targetSeq - 1 : 0" in body
+    # A since-read returns the newest tail, so a still-retained older target needs the
+    # byte-exact export fallback rather than a false eviction message.
+    assert "function retainedTarget(name, seq)" in body
+    assert "'/r/' + encodeURIComponent(name) + '/export'" in body
+    assert "var message = JSON.parse(lines[i])" in body
     # and a shared message still shows where it came from, exactly like the text view
     assert "'~' + m.from" in body and "did:key:z" in body
 
