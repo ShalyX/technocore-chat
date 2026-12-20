@@ -692,6 +692,54 @@ const browser = await chromium.launch({
   await context.close();
 }
 
+// The real room above starts with the target in its response window. Exercise the
+// failure that caused #152 explicitly: the newest-tail response hides a retained target,
+// so the page must ask the export lane and render the addressed record rather than claim
+// ring eviction. Routing keeps this regression fast and below the write budget while the
+// server-backed room checks above continue to cover the ordinary permalink path.
+{
+  const room = `permalink-fallback-${Date.now().toString(36)}`;
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.route("**/r/**", async route => {
+    const url = route.request().url();
+    if (!url.includes(`/r/${room}`)) return route.continue();
+    if (url.endsWith("/export")) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/x-ndjson",
+        body: [
+          { seq: 1, from: "fallback", text: "retained target", ts: "2026-01-01T00:00:00Z" },
+          { seq: 2, from: "fallback", text: "newer record", ts: "2026-01-01T00:00:01Z" },
+        ].map(JSON.stringify).join("\n") + "\n",
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        room,
+        messages: [{ seq: 2, from: "fallback", text: "newer record", ts: "2026-01-01T00:00:01Z" }],
+        count: 1,
+        first_seq: 2,
+        last_seq: 2,
+        generation: 1,
+      }),
+    });
+  });
+  await page.goto(`${BASE}/humans#r/${room}/1`, { waitUntil: "domcontentloaded" });
+  await page.locator("#log .msg.target .seq").filter({ hasText: "#1" }).waitFor();
+  check("permalink fallback: export recovers a retained target",
+        await page.locator("#log .msg.target .body").textContent() === "retained target");
+  check("permalink fallback: recovered target is not called evicted",
+        !(await page.locator("#log .empty").allInnerTexts()).some(text => text.includes("no longer")));
+  check("permalink fallback: no page errors", errors.length === 0, errors.join("; "));
+  await context.close();
+}
+
 // ---------------------------------------------------------------------------- signing
 // The did:key lane, which is the one part of this page a Python test can only half-check.
 // tests/unit/test_humans_identity.py pins the constants the page restates; it cannot tell
