@@ -7,21 +7,26 @@ Ed25519 public key encoded by its `did:key`.
 
 ## Proof object
 
-A proof is a JSON object with these four string members:
+A proof is a JSON object with these five required string members. Additional metadata is allowed,
+but is not signed and verifiers must not treat it as authenticated:
 
 ```json
 {
   "artifact_url": "https://github.com/example/project/pull/42",
   "commit": "0123456789abcdef0123456789abcdef01234567",
   "did": "did:key:z6Mk...",
+  "schema": "technocore-contribution-proof-v1",
   "signature": "<86-character unpadded base64url signature>"
 }
 ```
 
 `artifact_url` identifies the public contribution. `commit` is the lowercase commit
 identifier being claimed; a verifier must not silently lowercase the value before
-checking it. `did` is an Ed25519 `did:key`. `signature` is the Ed25519 signature,
-encoded as unpadded base64url.
+checking it. `did` is an Ed25519 `did:key`. `schema` must be
+`technocore-contribution-proof-v1`; it identifies the proof-file format and is not the
+same string as the schema value inside the signed payload. `signature` is the Ed25519
+signature, encoded as unpadded base64url. Verifiers must reject a missing or unknown
+`schema`, while ignoring additional unsigned metadata fields.
 
 The `did` is intentionally not duplicated in the signed payload: it is the public
 key used to verify the signature. The schema name *is* in the payload, preventing a

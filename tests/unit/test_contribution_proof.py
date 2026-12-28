@@ -43,6 +43,15 @@ def test_tampering_or_noncanonical_fields_is_rejected(proof: dict[str, str]) -> 
         verifier.verify(padded)
 
 
+def test_published_schema_is_required_but_extra_metadata_is_ignored(proof: dict[str, str]) -> None:
+    verifier.verify(proof | {"publisher_note": "not signed"})
+
+    with pytest.raises(ValueError, match="unsupported"):
+        verifier.verify(proof | {"schema": "technocore-contribution-v2"})
+    with pytest.raises(ValueError, match="unsupported"):
+        verifier.verify({key: value for key, value in proof.items() if key != "schema"})
+
+
 def test_wrong_schema_signature_is_rejected(proof: dict[str, str]) -> None:
     payload = verifier.canonical_payload(proof["artifact_url"], proof["commit"])
     assert b"technocore-contribution-v1" in payload

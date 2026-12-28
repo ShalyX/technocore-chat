@@ -61,8 +61,8 @@ def verify(proof: dict[str, object]) -> None:
     """Raise ValueError unless *proof* is a valid v1 proof."""
     if not isinstance(proof, dict):
         raise ValueError("proof must be a JSON object")
-    if set(proof) != {"artifact_url", "commit", "did", "signature"}:
-        raise ValueError("proof must contain exactly artifact_url, commit, did, signature")
+    if proof.get("schema") != "technocore-contribution-proof-v1":
+        raise ValueError("unsupported contribution proof schema")
     did = proof.get("did")
     artifact_url = proof.get("artifact_url")
     commit = proof.get("commit")
