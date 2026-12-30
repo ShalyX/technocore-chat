@@ -105,6 +105,35 @@ def test_a_torn_shard_is_not_overwritten_with_a_single_entry(tmp_path) -> None:
     assert store.last_seq(tmp_path, "gone") == 99
 
 
+def test_a_transient_seq_shard_read_does_not_drop_neighbor(tmp_path, monkeypatch) -> None:
+    """A retry that can parse the shard must merge the recovered map, not the empty
+    answer from the first failed read. Otherwise one transient EIO drops every neighbor.
+    """
+    import errno
+
+    import store
+
+    store._set_seq_entry(tmp_path, "gone", 55)
+    shard = store._seq_state_path(tmp_path, "gone")
+    original = Path.read_bytes
+    attempts = []
+
+    def read(path):
+        if path == shard and not attempts:
+            attempts.append("EIO")
+            raise OSError(errno.EIO, "one shard read")
+        if path == shard:
+            attempts.append("OK")
+        return original(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read)
+    store._set_seq_entry(tmp_path, "p-peer47", 7)
+
+    assert attempts == ["EIO", "OK"]
+    assert store.last_seq(tmp_path, "gone") == 55
+    assert store._read_seq_state(shard)["gone"]["floor"] == 55
+
+
 def test_the_split_is_a_no_op_once_it_has_run(tmp_path) -> None:
     """It rides the reaper, so it runs on every pass for the life of the store. It has to cost
     nothing after the first, and — the part that would actually corrupt — it must never

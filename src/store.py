@@ -1181,6 +1181,7 @@ def _set_seq_entry(root: Path, room: str, floor: int | None) -> None:
                     return
                 if not isinstance(parsed, dict):
                     return
+                state = parsed
             state[room] = {"floor": floor or 0, "gen": gen, "t": int(time.time())}
             _replace(path, orjson.dumps(state), fsync=config.FSYNC)
     except OSError:
