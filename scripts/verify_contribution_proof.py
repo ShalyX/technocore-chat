@@ -97,7 +97,6 @@ def verify(proof: dict[str, object]) -> str:
         raise ValueError("artifact_url, commit, did and signature are required strings")
     _public_key(did)
     json_bytes = canonical_payload(artifact_url, commit)
-    pipe_bytes = pipe_payload(did, artifact_url, commit)
     if not signature or "=" in signature:
         raise ValueError("signature must be unpadded base64url")
     try:
@@ -107,7 +106,12 @@ def verify(proof: dict[str, object]) -> str:
     if len(raw) != 64 or base64.urlsafe_b64encode(raw).decode().rstrip("=") != signature:
         raise ValueError("signature is not canonical unpadded base64url")
     key = Ed25519PublicKey.from_public_bytes(_public_key(did))
-    for rule, payload in (("did-starter-json-v1", json_bytes), (PIPE_RULE, pipe_bytes)):
+    candidates = [("did-starter-json-v1", json_bytes)]
+    try:
+        candidates.append((PIPE_RULE, pipe_payload(did, artifact_url, commit)))
+    except ValueError:
+        pass
+    for rule, payload in candidates:
         try:
             key.verify(raw, payload)
         except InvalidSignature:
