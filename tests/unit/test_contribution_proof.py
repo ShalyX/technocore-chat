@@ -20,8 +20,25 @@ def proof() -> dict[str, str]:
     return json.loads((ROOT / "tests/fixtures/contribution-proof-v1.json").read_text())
 
 
+@pytest.fixture
+def pipe_proof() -> dict[str, str]:
+    return json.loads((ROOT / "tests/fixtures/contribution-proof-pipe-v1.json").read_text())
+
+
 def test_published_vector_verifies(proof: dict[str, str]) -> None:
-    verifier.verify(proof)
+    assert verifier.verify(proof) == "did-starter-json-v1"
+
+
+def test_published_pipe_vector_verifies(pipe_proof: dict[str, str]) -> None:
+    assert verifier.verify(pipe_proof) == "technocore-sdk-pipe-v1"
+
+
+def test_commit_must_be_a_full_lowercase_hex_sha() -> None:
+    for commit in ("a" * 40, "b" * 64):
+        verifier.canonical_payload("https://e.test", commit)
+    for commit in ("a" * 39, "c" * 41, "d" * 63, "e" * 65, "g" * 40, "A" + "a" * 39):
+        with pytest.raises(ValueError, match="40- or 64"):
+            verifier.canonical_payload("https://e.test", commit)
 
 
 def test_canonical_payload_is_sorted_compact_utf8() -> None:

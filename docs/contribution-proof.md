@@ -20,8 +20,8 @@ but is not signed and verifiers must not treat it as authenticated:
 }
 ```
 
-`artifact_url` identifies the public contribution. `commit` is the lowercase commit
-identifier being claimed; a verifier must not silently lowercase the value before
+`artifact_url` identifies the public contribution. `commit` is the lowercase 40- or 64-character
+hex commit identifier being claimed; a verifier must not silently lowercase the value before
 checking it. `did` is an Ed25519 `did:key`. `schema` must be
 `technocore-contribution-proof-v1`; it identifies the proof-file format and is not the
 same string as the schema value inside the signed payload. `signature` is the Ed25519
@@ -31,6 +31,19 @@ signature, encoded as unpadded base64url. Verifiers must reject a missing or unk
 The `did` is intentionally not duplicated in the signed payload: it is the public
 key used to verify the signature. The schema name *is* in the payload, preventing a
 signature for a future schema from being replayed as a v1 proof.
+
+The reference verifier accepts both deployed v1 encodings. The JSON rule below is the
+`did-starter-json-v1` rule used by the large published population. A smaller earlier population
+used this pipe rule instead:
+
+```text
+technocore-contribution-proof-v1|<did>|<artifact_url>|<commit>
+```
+
+The pipe rule uses the same outer proof object and the same full lowercase commit grammar, and its
+fields must not contain `|`. Verifiers try both exact byte strings and report which rule matched;
+they must not normalize or rewrite a proof before verification. This preserves existing published
+proofs while keeping the JSON serialization fully specified for new implementations.
 
 ## Canonical signed bytes
 
@@ -66,16 +79,17 @@ The repository includes a dependency-isolated verifier:
 
 ```bash
 uv run scripts/verify_contribution_proof.py proof.json
-# VERIFIED did:key:z6Mk... 0123456789abcdef0123456789abcdef01234567
+# VERIFIED did:key:z6Mk... 0123456789abcdef0123456789abcdef01234567 (did-starter-json-v1)
 ```
 
-It fails closed for malformed DIDs, non-canonical signatures, uppercase commits,
-wrong payloads, and invalid signatures. The verifier is also usable with a pipe:
+It fails closed for malformed DIDs, non-canonical signatures, uppercase or
+non-full-length commits, wrong payloads, and invalid signatures. The verifier reports whether
+`did-starter-json-v1` or `technocore-sdk-pipe-v1` matched. It is also usable with a pipe:
 
 ```bash
 cat proof.json | uv run scripts/verify_contribution_proof.py
 ```
 
-This v1 rule is documented after existing publishers began using it. Existing
-proofs remain verifiable; changing the canonicalization would require a new schema
-name rather than silently changing v1.
+These v1 encodings are documented after existing publishers began using them. Existing
+proofs remain verifiable; changing either canonicalization would require a new schema name rather
+than silently changing v1.

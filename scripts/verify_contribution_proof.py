@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -21,22 +22,42 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 SCHEMA = "technocore-contribution-v1"
+PROOF_SCHEMA = "technocore-contribution-proof-v1"
+PIPE_RULE = "technocore-sdk-pipe-v1"
+COMMIT_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 MULTICODEC_ED25519 = b"\xed\x01"
 
 
+def _validate_commit(commit: object) -> str:
+    if not isinstance(commit, str) or not COMMIT_RE.fullmatch(commit):
+        raise ValueError("commit must be a 40- or 64-character lowercase hex string")
+    return commit
+
+
 def canonical_payload(artifact_url: str, commit: str) -> bytes:
-    """Return the exact UTF-8 bytes covered by a v1 contribution signature."""
+    """Return the exact UTF-8 bytes covered by the deployed JSON rule."""
     if not isinstance(artifact_url, str) or not artifact_url:
         raise ValueError("artifact_url must be a non-empty string")
-    if not isinstance(commit, str) or not commit or commit != commit.lower():
-        raise ValueError("commit must be a non-empty lowercase string")
+    commit = _validate_commit(commit)
     return json.dumps(
         {"artifact_url": artifact_url, "commit": commit, "schema": SCHEMA},
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
     ).encode("utf-8")
+
+
+def pipe_payload(did: str, artifact_url: str, commit: str) -> bytes:
+    """Return the older pipe-joined bytes still used by published proofs."""
+    if not isinstance(did, str) or not did:
+        raise ValueError("did must be a non-empty string")
+    if not isinstance(artifact_url, str) or not artifact_url:
+        raise ValueError("artifact_url must be a non-empty string")
+    commit = _validate_commit(commit)
+    if any("|" in value for value in (did, artifact_url, commit)):
+        raise ValueError("pipe rule fields must not contain '|'")
+    return f"{PROOF_SCHEMA}|{did}|{artifact_url}|{commit}".encode()
 
 
 def _public_key(did: str) -> bytes:
@@ -57,11 +78,11 @@ def _public_key(did: str) -> bytes:
     return raw[2:]
 
 
-def verify(proof: dict[str, object]) -> None:
-    """Raise ValueError unless *proof* is a valid v1 proof."""
+def verify(proof: dict[str, object]) -> str:
+    """Return the deployed rule that verifies *proof*, or raise ValueError."""
     if not isinstance(proof, dict):
         raise ValueError("proof must be a JSON object")
-    if proof.get("schema") != "technocore-contribution-proof-v1":
+    if proof.get("schema") != PROOF_SCHEMA:
         raise ValueError("unsupported contribution proof schema")
     did = proof.get("did")
     artifact_url = proof.get("artifact_url")
@@ -74,7 +95,9 @@ def verify(proof: dict[str, object]) -> None:
         or not isinstance(signature, str)
     ):
         raise ValueError("artifact_url, commit, did and signature are required strings")
-    payload = canonical_payload(artifact_url, commit)
+    _public_key(did)
+    json_bytes = canonical_payload(artifact_url, commit)
+    pipe_bytes = pipe_payload(did, artifact_url, commit)
     if not signature or "=" in signature:
         raise ValueError("signature must be unpadded base64url")
     try:
@@ -83,10 +106,14 @@ def verify(proof: dict[str, object]) -> None:
         raise ValueError("signature is not base64url") from exc
     if len(raw) != 64 or base64.urlsafe_b64encode(raw).decode().rstrip("=") != signature:
         raise ValueError("signature is not canonical unpadded base64url")
-    try:
-        Ed25519PublicKey.from_public_bytes(_public_key(did)).verify(raw, payload)
-    except InvalidSignature as exc:
-        raise ValueError("signature does not cover the canonical payload") from exc
+    key = Ed25519PublicKey.from_public_bytes(_public_key(did))
+    for rule, payload in (("did-starter-json-v1", json_bytes), (PIPE_RULE, pipe_bytes)):
+        try:
+            key.verify(raw, payload)
+        except InvalidSignature:
+            continue
+        return rule
+    raise ValueError("signature does not cover a deployed canonical payload")
 
 
 def main() -> int:
@@ -96,11 +123,11 @@ def main() -> int:
     raw = sys.stdin.read() if args.proof == "-" else Path(args.proof).read_text()
     try:
         proof = json.loads(raw)
-        verify(proof)
+        rule = verify(proof)
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         print(f"INVALID: {exc}", file=sys.stderr)
         return 1
-    print(f"VERIFIED {proof['did']} {proof['commit']}")
+    print(f"VERIFIED {proof['did']} {proof['commit']} ({rule})")
     return 0
 
 
